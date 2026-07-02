@@ -294,4 +294,108 @@ class DataStreamController extends Controller
 
         return $value;
     }
+
+    public function mutateByApiKey(Request $request)
+    {
+        $validator = Validator::make($request->all(), [
+            'key'         => 'required|string',
+            'device_id'   => 'required|integer|exists:secret_keys,id',
+            'virtual_pin' => 'required|string',
+            'value'       => 'required',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'status' => 'error',
+                'errors' => $validator->errors()
+            ], 422);
+        }
+
+        try {
+            // 1. Validasi API key
+            if ($request->key !== env('MUTATE_API_KEY')) {
+                return response()->json([
+                    'status'  => 'error',
+                    'message' => 'Invalid API key'
+                ], 401);
+            }
+
+            // 2. Lookup device (FIX: $device sebelumnya tidak didefinisikan)
+            $device = SecretKey::find($request->device_id);
+
+            if (!$device) {
+                return response()->json([
+                    'status'  => 'error',
+                    'message' => 'Device not found'
+                ], 404);
+            }
+
+            // 3. Lookup virtual pin
+            $virtualPin = VirtualPin::where('device_id', $device->id)
+                ->where('pin_name', $request->virtual_pin)
+                ->first();
+
+            if (!$virtualPin) {
+                return response()->json([
+                    'status'  => 'error',
+                    'message' => 'Virtual pin not found'
+                ], 404);
+            }
+
+            // 4. Lookup data stream
+            $dataStream = DataStream::where('virtual_pin_id', $virtualPin->id)->first();
+
+            if (!$dataStream) {
+                return response()->json([
+                    'status'  => 'error',
+                    'message' => 'Data stream not found'
+                ], 404);
+            }
+
+            // 5. Insert ke TimescaleDB
+            DB::connection('timescale_remote')->table('data_points')->insert([
+                'device_id'  => $device->id,
+                'virtual_pin' => $virtualPin->pin_name,
+                'value'      => $request->value,
+                'data_type'  => $dataStream->data_type,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            // 6. Publish MQTT
+            $topic   = "device/{$device->device_name}/{$virtualPin->pin_name}";
+            $payload = $request->value;
+
+            try {
+                $mqtt = new MqttClient(
+                    env('MQTT_HOST'),
+                    env('MQTT_PORT'),
+                    'laravel-publisher-' . uniqid()
+                );
+
+                $settings = (new ConnectionSettings)
+                    ->setUsername($device->device_name)
+                    ->setPassword($device->key)
+                    ->setConnectTimeout(3);
+
+                $mqtt->connect($settings, true);
+                $mqtt->publish($topic, $payload, 0);
+                $mqtt->disconnect();
+            } catch (\Throwable $e) {
+                logger()->error("MQTT publish error: " . $e->getMessage());
+            }
+
+            return response()->json([
+                'status'  => 'success',
+                'message' => 'State changed successfully',
+                'topic'   => $topic,
+                'payload' => $payload
+            ]);
+        } catch (\Exception $e) {
+            return response()->json([
+                'status'  => 'error',
+                'message' => $e->getMessage()
+            ], 500);
+        }
+    }
 }

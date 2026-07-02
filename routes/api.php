@@ -8,6 +8,7 @@ use App\Http\Controllers\SecretKey;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\VirtualPinController;
 use App\Models\VirtualPin;
+use App\Http\Controllers\LightController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
@@ -54,7 +55,15 @@ Route::prefix('v1')->group(function () {
     Route::get('/mutate-state', [DataStreamController::class, 'mutateState']);
     Route::get('/get-device-state', [DataStreamController::class, 'getDeviceStates']);
 
+    Route::get('/mutate-state-by-key', [DataStreamController::class, 'mutateByApiKey']);
+
     Route::prefix('mqtt')->middleware('jwt')->group(function () {
         Route::post('/publish', [MqttHandler::class, 'publish']);
+    });
+
+    Route::prefix('light')->middleware('api.key')->group(function () {
+        Route::get('/on', [LightController::class, 'on']);
+        Route::get('/off', [LightController::class, 'off']);
+        Route::get('/status', [LightController::class, 'status']);
     });
 });
