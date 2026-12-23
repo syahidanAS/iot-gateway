@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\DeviceShare;
 use App\Models\User;
+use App\Models\UserNotification;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
@@ -43,11 +44,31 @@ class UserController extends Controller
             'password' => Hash::make($data['password']),
         ]);
 
-        // Auto-link any pending device invitations addressed to this email.
-        DeviceShare::where('invited_email', $user->email)
+        // Auto-link any pending device invitations addressed to this email
+        // and create inbox notifications so the new user sees them immediately.
+        $pendingShares = DeviceShare::with(['device:id,device_name', 'owner:id,name'])
+            ->where('invited_email', $user->email)
             ->whereNull('invited_user_id')
             ->where('status', 'pending')
-            ->update(['invited_user_id' => $user->id]);
+            ->get();
+
+        foreach ($pendingShares as $pendingShare) {
+            $pendingShare->update(['invited_user_id' => $user->id]);
+            $deviceName = $pendingShare->device?->device_name ?? 'Device #' . $pendingShare->device_id;
+            $ownerName = $pendingShare->owner?->name ?? 'Pemilik perangkat';
+            UserNotification::notify(
+                $user->id,
+                'share_invite_received',
+                'Undangan Kontrol Perangkat',
+                "{$ownerName} mengundang Anda mengontrol {$deviceName} ({$pendingShare->role}).",
+                [
+                    'share_id' => $pendingShare->id,
+                    'device_id' => $pendingShare->device_id,
+                    'device_name' => $deviceName,
+                    'role' => $pendingShare->role,
+                ]
+            );
+        }
 
         $token = generate_jwt($user);
 

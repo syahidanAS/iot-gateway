@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\DeviceShare;
 use App\Models\SecretKey;
 use App\Models\User;
+use App\Models\UserNotification;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 
@@ -108,6 +109,21 @@ class DeviceShareController extends Controller
                 ]);
                 $existing->load(['invitedUser:id,name,email', 'owner:id,name,email']);
 
+                if ($invitedUser !== null) {
+                    UserNotification::notify(
+                        $invitedUser->id,
+                        'share_invite_received',
+                        'Undangan Kontrol Perangkat',
+                        "{$owner->name} mengundang Anda mengontrol {$device->device_name} ({$role}).",
+                        [
+                            'share_id' => $existing->id,
+                            'device_id' => $device->id,
+                            'device_name' => $device->device_name,
+                            'role' => $role,
+                        ]
+                    );
+                }
+
                 return response()->json([
                     'status' => 'success',
                     'message' => 'Invitation refreshed.',
@@ -127,6 +143,21 @@ class DeviceShareController extends Controller
             'expires_at' => now()->addDays(7),
         ]);
         $share->load(['invitedUser:id,name,email', 'owner:id,name,email']);
+
+        if ($invitedUser !== null) {
+            UserNotification::notify(
+                $invitedUser->id,
+                'share_invite_received',
+                'Undangan Kontrol Perangkat',
+                "{$owner->name} mengundang Anda mengontrol {$device->device_name} ({$role}).",
+                [
+                    'share_id' => $share->id,
+                    'device_id' => $device->id,
+                    'device_name' => $device->device_name,
+                    'role' => $role,
+                ]
+            );
+        }
 
         return response()->json([
             'status' => 'success',
@@ -206,12 +237,26 @@ class DeviceShareController extends Controller
 
         SecretKey::forgetDeviceInfoCache([$userId, $share->owner_id]);
 
+        $deviceName = $share->device?->device_name ?? 'Device #' . $share->device_id;
+        UserNotification::notify(
+            (int) $share->owner_id,
+            'share_invite_accepted',
+            'Undangan Diterima',
+            "{$user->name} menerima undangan untuk perangkat {$deviceName}.",
+            [
+                'share_id' => $share->id,
+                'device_id' => $share->device_id,
+                'device_name' => $deviceName,
+                'member_name' => $user->name,
+            ]
+        );
+
         return response()->json([
             'status' => 'success',
             'message' => 'Invitation accepted.',
             'data' => $this->formatShare(
                 $share->fresh(['device:id,device_name', 'owner:id,name,email', 'invitedUser:id,name,email']),
-                $share->device?->device_name ?? 'Device #' . $share->device_id
+                $deviceName
             ),
         ]);
     }
@@ -243,7 +288,22 @@ class DeviceShareController extends Controller
             ], 409);
         }
 
+        $share->load('device:id,device_name');
         $share->update(['status' => 'declined']);
+
+        $deviceName = $share->device?->device_name ?? 'Device #' . $share->device_id;
+        UserNotification::notify(
+            (int) $share->owner_id,
+            'share_invite_declined',
+            'Undangan Ditolak',
+            "{$user->name} menolak undangan untuk perangkat {$deviceName}.",
+            [
+                'share_id' => $share->id,
+                'device_id' => $share->device_id,
+                'device_name' => $deviceName,
+                'member_name' => $user->name,
+            ]
+        );
 
         return response()->json([
             'status' => 'success',
@@ -323,12 +383,26 @@ class DeviceShareController extends Controller
 
         SecretKey::forgetDeviceInfoCache([$userId, $share->owner_id]);
 
+        $deviceName = $share->device?->device_name ?? 'Device #' . $share->device_id;
+        UserNotification::notify(
+            (int) $share->owner_id,
+            'share_invite_accepted',
+            'Pengguna Bergabung',
+            "{$user->name} bergabung ke perangkat {$deviceName} via kode undangan.",
+            [
+                'share_id' => $share->id,
+                'device_id' => $share->device_id,
+                'device_name' => $deviceName,
+                'member_name' => $user->name,
+            ]
+        );
+
         return response()->json([
             'status' => 'success',
             'message' => 'Successfully joined device.',
             'data' => $this->formatShare(
                 $share->fresh(['device:id,device_name', 'owner:id,name,email', 'invitedUser:id,name,email']),
-                $share->device?->device_name ?? 'Device #' . $share->device_id
+                $deviceName
             ),
         ]);
     }
@@ -336,7 +410,7 @@ class DeviceShareController extends Controller
     public function revoke(Request $request, int $shareId)
     {
         $userId = (int) $request->user_id;
-        $share = DeviceShare::find($shareId);
+        $share = DeviceShare::with('device:id,device_name')->find($shareId);
 
         if (!$share) {
             return response()->json([
@@ -360,10 +434,27 @@ class DeviceShareController extends Controller
             $affected[] = $share->invited_user_id;
         }
 
+        $wasAccepted = $share->status === 'accepted';
+        $deviceName = $share->device?->device_name ?? 'Device #' . $share->device_id;
+
         if ($share->invited_email === null && $share->status === 'pending') {
             $share->delete();
         } else {
             $share->update(['status' => 'revoked']);
+        }
+
+        if ($isOwner && $share->invited_user_id !== null && $wasAccepted) {
+            UserNotification::notify(
+                (int) $share->invited_user_id,
+                'share_access_revoked',
+                'Akses Perangkat Dicabut',
+                "Akses Anda ke perangkat {$deviceName} telah dicabut oleh pemilik.",
+                [
+                    'share_id' => $share->id,
+                    'device_id' => $share->device_id,
+                    'device_name' => $deviceName,
+                ]
+            );
         }
 
         SecretKey::forgetDeviceInfoCache($affected);

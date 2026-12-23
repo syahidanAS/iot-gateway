@@ -5,9 +5,11 @@ use App\Http\Controllers\AutomationController;
 use App\Http\Controllers\DataStreamController;
 use App\Http\Controllers\DeviceShareController;
 use App\Http\Controllers\MqttHandler;
+use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\SecretKey;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\VirtualPinController;
+use App\Http\Controllers\WidgetConfigController;
 use App\Models\VirtualPin;
 use App\Http\Controllers\LightController;
 use Illuminate\Support\Facades\Route;
@@ -30,6 +32,17 @@ Route::prefix('v1')->group(function () {
         Route::post('/{shareId}/accept', [DeviceShareController::class, 'accept']);
         Route::post('/{shareId}/decline', [DeviceShareController::class, 'decline']);
         Route::delete('/{shareId}', [DeviceShareController::class, 'revoke']);
+    });
+
+    Route::prefix('widget-config')->middleware('jwt')->group(function () {
+        Route::get('/', [WidgetConfigController::class, 'show']);
+        Route::put('/', [WidgetConfigController::class, 'update']);
+    });
+
+    Route::prefix('notifications')->middleware('jwt')->group(function () {
+        Route::get('/', [NotificationController::class, 'index']);
+        Route::post('/read-all', [NotificationController::class, 'markAllRead']);
+        Route::post('/{id}/read', [NotificationController::class, 'markRead']);
     });
 
     Route::prefix('secret-keys')->middleware('jwt')->group(function () {
