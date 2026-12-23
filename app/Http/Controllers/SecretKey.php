@@ -84,9 +84,9 @@ class SecretKey extends Controller
             $secretKey = bin2hex(random_bytes(16));
 
             $emqxResponse = Http::withHeaders([
-                'Authorization' => 'Basic ' . env('EMQX_API_KEY_BASE64'),
+                'Authorization' => 'Basic ' . config('iot.emqx.api_key_base64'),
                 'Content-Type' => 'application/json'
-            ])->post(env('EMQX_URL') . '/api/v5/authentication/password_based:built_in_database/users', [
+            ])->post(config('iot.emqx.url') . '/api/v5/authentication/password_based:built_in_database/users', [
                 'user_id' => $request->device_name,
                 'password' => $secretKey
             ]);

@@ -161,8 +161,8 @@ class DataStreamController extends Controller
             try {
 
                 $mqtt = new MqttClient(
-                    env('MQTT_HOST'),
-                    env('MQTT_PORT'),
+                    config('iot.mqtt.host'),
+                    config('iot.mqtt.port'),
                     'laravel-publisher-' . uniqid()
                 );
 
@@ -313,7 +313,7 @@ class DataStreamController extends Controller
 
         try {
             // 1. Validasi API key
-            if ($request->key !== env('MUTATE_API_KEY')) {
+            if ($request->key !== config('iot.keys.mutate_api_key')) {
                 return response()->json([
                     'status'  => 'error',
                     'message' => 'Invalid API key'
@@ -368,8 +368,8 @@ class DataStreamController extends Controller
 
             try {
                 $mqtt = new MqttClient(
-                    env('MQTT_HOST'),
-                    env('MQTT_PORT'),
+                    config('iot.mqtt.host'),
+                    config('iot.mqtt.port'),
                     'laravel-publisher-' . uniqid()
                 );
 

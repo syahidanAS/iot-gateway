@@ -14,7 +14,7 @@ class ApiKeyMiddleware
             ?? $request->query('api_key')
             ?? $request->input('api_key');
 
-        $validKey = env('LIGHT_API_KEY');
+        $validKey = config('iot.keys.light_api_key');
 
         if (!$validKey) {
             return response()->json([

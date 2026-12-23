@@ -9,8 +9,8 @@ class MqttService
 {
     public function connect($username, $password)
     {
-        $server   = env('MQTT_HOST');
-        $port     = env('MQTT_PORT');
+        $server   = config('iot.mqtt.host');
+        $port     = config('iot.mqtt.port');
         $clientId = 'laravel-client-' . uniqid();
 
         $mqtt = new MqttClient($server, $port, $clientId);

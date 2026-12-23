@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 
 class AuthController extends Controller
@@ -47,6 +48,7 @@ class AuthController extends Controller
                 ]
             ]);
         } catch (\Exception $e) {
+            Log::error('Login failed: ' . $e->getMessage(), ['exception' => $e]);
             return response()->json([
                 'status' => 'error',
                 'message' => 'Login failed',
@@ -76,6 +78,7 @@ class AuthController extends Controller
                 ]
             ]);
         } catch (\Exception $e) {
+            Log::error('Failed to fetch profile: ' . $e->getMessage(), ['exception' => $e]);
             return response()->json([
                 'status' => 'error',
                 'message' => 'Failed to fetch profile',
@@ -92,6 +95,7 @@ class AuthController extends Controller
                 'message' => 'Logged out successfully'
             ]);
         } catch (\Exception $e) {
+            Log::error('Logout failed: ' . $e->getMessage(), ['exception' => $e]);
             return response()->json([
                 'status' => 'error',
                 'message' => 'Logout failed',

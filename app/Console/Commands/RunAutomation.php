@@ -132,14 +132,14 @@ class RunAutomation extends Command
     {
         try {
             $mqtt = new MqttClient(
-                env('MQTT_HOST'),
-                (int) env('MQTT_PORT', 1883),
+                config('iot.mqtt.host'),
+                (int) config('iot.mqtt.port', 1883),
                 'mqtt-publisher-' . uniqid()
             );
 
             $settings = (new ConnectionSettings)
-                ->setUsername(env('MQTT_USERNAME'))
-                ->setPassword(env('MQTT_PASSWORD'))
+                ->setUsername(config('iot.mqtt.username'))
+                ->setPassword(config('iot.mqtt.password'))
                 ->setKeepAliveInterval(60);
 
             $mqtt->connect($settings, true);

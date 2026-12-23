@@ -145,8 +145,8 @@ class LightController extends Controller
 
             try {
                 $mqtt = new MqttClient(
-                    env('MQTT_HOST'),
-                    env('MQTT_PORT'),
+                    config('iot.mqtt.host'),
+                    config('iot.mqtt.port'),
                     'laravel-light-' . uniqid()
                 );
 
