@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\DeviceShare;
 use App\Models\SecretKey as ModelsSecretKey;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -13,15 +14,28 @@ class SecretKey extends Controller
     public function index(Request $request)
     {
         try {
-            $user_id = $request->user_id;
+            $user_id = (int) $request->user_id;
 
-            $secret_keys = ModelsSecretKey::where('user_id', $user_id)->get();
+            $secret_keys = ModelsSecretKey::accessibleBy($user_id)
+                ->with([
+                    'owner:id,name,email',
+                    'shares' => fn ($q) => $q
+                        ->where('invited_user_id', $user_id)
+                        ->where('status', 'accepted'),
+                ])
+                ->get();
 
-            $data = $secret_keys->map(function ($item) {
+            $data = $secret_keys->map(function ($item) use ($user_id) {
+                $isOwner = (int) $item->user_id === $user_id;
+                $share = $isOwner ? null : $item->shares->first();
+
                 return [
-                    'id' => $item->id, // ❌ hash_id dihapus
+                    'id' => $item->id,
                     'device_name' => $item->device_name,
                     'key' => $item->key,
+                    'is_owner' => $isOwner,
+                    'access_role' => $isOwner ? 'owner' : ($share?->role ?? 'viewer'),
+                    'shared_by' => $isOwner ? null : $item->owner?->name,
                     'created_at' => $item->created_at,
                     'updated_at' => $item->updated_at,
                 ];
@@ -29,12 +43,12 @@ class SecretKey extends Controller
 
             return response()->json([
                 'status' => 'success',
-                'data' => $data
+                'data' => $data,
             ], 200);
         } catch (\Exception $error) {
             return response()->json([
                 'status' => 'error',
-                'message' => 'Failed to retrieve secret keys: ' . $error->getMessage()
+                'message' => 'Failed to retrieve secret keys: ' . $error->getMessage(),
             ], 500);
         }
     }
@@ -91,6 +105,8 @@ class SecretKey extends Controller
                 'device_name' => $request->device_name
             ]);
 
+            ModelsSecretKey::forgetDeviceInfoCache([$user->id]);
+
             return response()->json([
                 'status' => 'success',
                 'device_name' => $request->device_name,
@@ -105,13 +121,30 @@ class SecretKey extends Controller
         }
     }
 
-    public function destroy($id)
+    public function destroy(Request $request, $id)
     {
         try {
-            // ❌ unhash_id dihapus, pakai ID asli
-            $secretKey = ModelsSecretKey::findOrFail($id);
+            $userId = (int) $request->user_id;
+            $secretKey = ModelsSecretKey::where('id', $id)
+                ->where('user_id', $userId)
+                ->first();
 
+            if (!$secretKey) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'Device not found or only the owner can delete it.',
+                ], 403);
+            }
+
+            $sharedUserIds = DeviceShare::where('device_id', $secretKey->id)
+                ->whereNotNull('invited_user_id')
+                ->pluck('invited_user_id')
+                ->all();
+
+            DeviceShare::where('device_id', $secretKey->id)->delete();
             $secretKey->delete();
+
+            ModelsSecretKey::forgetDeviceInfoCache(array_merge([$userId], $sharedUserIds));
 
             return response()->json([
                 'status' => 'success',
@@ -125,10 +158,13 @@ class SecretKey extends Controller
         }
     }
 
-    public function findDeviceById($id)
+    public function findDeviceById(Request $request, $id)
     {
         try {
-            $device = ModelsSecretKey::where('id', $id)->first();
+            $userId = (int) $request->user_id;
+            $device = ModelsSecretKey::accessibleBy($userId)
+                ->where('id', $id)
+                ->first();
 
             if (!$device) {
                 return response()->json([

@@ -25,7 +25,8 @@ class AuthController extends Controller
                 ], 422);
             }
 
-            $user = User::where('email', $request->email)->first();
+            $email = strtolower(trim((string) $request->email));
+            $user = User::where('email', $email)->first();
 
             if (!$user || !Hash::check($request->password, $user->password)) {
                 return response()->json([
@@ -40,8 +41,9 @@ class AuthController extends Controller
                 'status' => 'success',
                 'token' => $token,
                 'user' => [
-                    'id' => $user->id, // ❌ hash_id dihapus
-                    'email' => $user->email
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
                 ]
             ]);
         } catch (\Exception $e) {

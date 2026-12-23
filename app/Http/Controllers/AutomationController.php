@@ -7,6 +7,7 @@ use App\Models\AutomationAction;
 use App\Models\AutomationCondition;
 use App\Models\SecretKey;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 class AutomationController extends Controller
@@ -33,6 +34,13 @@ class AutomationController extends Controller
             'conditions' => 'required|array|min:1',
             'actions' => 'required|array|min:1',
         ]);
+
+        if (!SecretKey::canAccess((int) $request->device_id, (int) $request->user_id, true)) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Forbidden: controller access required for this device.',
+            ], 403);
+        }
 
         DB::beginTransaction();
 
@@ -97,7 +105,7 @@ class AutomationController extends Controller
     public function show($id, Request $request)
     {
         $automation = Automation::with(['conditions', 'actions'])
-            ->where('user_id', $request->user()->id)
+            ->where('user_id', $request->user_id)
             ->findOrFail($id);
 
         return response()->json([
@@ -111,7 +119,7 @@ class AutomationController extends Controller
     // =========================
     public function update(Request $request, $id)
     {
-        $automation = Automation::where('user_id', $request->user()->id)
+        $automation = Automation::where('user_id', $request->user_id)
             ->findOrFail($id);
 
         $request->validate([
@@ -148,10 +156,44 @@ class AutomationController extends Controller
 
     public function populateDeviceInfo(Request $request)
     {
-        $user_id = $request->user_id;
+        $user_id = (int) $request->user_id;
 
         try {
-            $devices = SecretKey::with(['virtualPin.dataStreams'])->where('user_id', $user_id)->get();
+            $devices = Cache::remember(
+                "device_infos:u:{$user_id}",
+                15,
+                function () use ($user_id) {
+                    return SecretKey::accessibleBy($user_id)
+                        ->with([
+                            'virtualPin.dataStreams',
+                            'owner:id,name',
+                            'shares' => fn ($q) => $q
+                                ->where('invited_user_id', $user_id)
+                                ->where('status', 'accepted'),
+                        ])
+                        ->get()
+                        ->map(function (SecretKey $device) use ($user_id) {
+                            $isOwner = (int) $device->user_id === $user_id;
+                            $share = $isOwner ? null : $device->shares->first();
+
+                            return [
+                                'id' => $device->id,
+                                'user_id' => $device->user_id,
+                                'device_name' => $device->device_name,
+                                'key' => $device->key,
+                                'is_owner' => $isOwner,
+                                'access_role' => $isOwner ? 'owner' : ($share?->role ?? 'viewer'),
+                                'shared_by' => $isOwner ? null : $device->owner?->name,
+                                'virtual_pin' => $device->virtualPin,
+                                'created_at' => $device->created_at,
+                                'updated_at' => $device->updated_at,
+                            ];
+                        })
+                        ->values()
+                        ->all();
+                }
+            );
+
             return response()->json([
                 'status' => 'success',
                 'message' => 'Device information populated successfully.',

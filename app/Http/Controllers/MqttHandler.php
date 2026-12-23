@@ -16,6 +16,13 @@ class MqttHandler extends Controller
 
         $device = SecretKey::where('device_name', $device_id)->firstOrFail();
 
+        if (!SecretKey::canAccess((int) $device->id, (int) $request->user_id, true)) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Forbidden: controller access required.',
+            ], 403);
+        }
+
         $mqttService->publish(
             $device->device_name,
             $device->key,

@@ -3,6 +3,7 @@
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\AutomationController;
 use App\Http\Controllers\DataStreamController;
+use App\Http\Controllers\DeviceShareController;
 use App\Http\Controllers\MqttHandler;
 use App\Http\Controllers\SecretKey;
 use App\Http\Controllers\UserController;
@@ -13,13 +14,23 @@ use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
     Route::prefix('users')->group(function () {
-        Route::post('/', [UserController::class, 'create']);
-        Route::put('/{id}', [UserController::class, 'update']);
+        Route::post('/', [UserController::class, 'create'])->middleware('throttle:10,1');
+        Route::put('/{id}', [UserController::class, 'update'])->middleware('jwt');
     });
 
-    Route::post('/login', [AuthController::class, 'login']);
+    Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
     Route::middleware('jwt')->get('/profile', [AuthController::class, 'profile']);
     Route::middleware('jwt')->post('/logout', [AuthController::class, 'logout']);
+
+    Route::prefix('device-shares')->middleware('jwt')->group(function () {
+        Route::get('/incoming', [DeviceShareController::class, 'incoming']);
+        Route::post('/join', [DeviceShareController::class, 'joinByCode']);
+        Route::get('/device/{deviceId}', [DeviceShareController::class, 'listByDevice']);
+        Route::post('/device/{deviceId}/invite', [DeviceShareController::class, 'invite']);
+        Route::post('/{shareId}/accept', [DeviceShareController::class, 'accept']);
+        Route::post('/{shareId}/decline', [DeviceShareController::class, 'decline']);
+        Route::delete('/{shareId}', [DeviceShareController::class, 'revoke']);
+    });
 
     Route::prefix('secret-keys')->middleware('jwt')->group(function () {
         Route::get('/', [SecretKey::class, 'index']);

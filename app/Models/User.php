@@ -51,4 +51,9 @@ class User extends Authenticatable
     {
         return $this->hasMany(SecretKey::class);
     }
+
+    public function deviceShares()
+    {
+        return $this->hasMany(DeviceShare::class, 'invited_user_id');
+    }
 }
