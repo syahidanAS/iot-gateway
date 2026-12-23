@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AdminController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\AutomationController;
 use App\Http\Controllers\DataStreamController;
@@ -43,6 +44,29 @@ Route::prefix('v1')->group(function () {
         Route::get('/', [NotificationController::class, 'index']);
         Route::post('/read-all', [NotificationController::class, 'markAllRead']);
         Route::post('/{id}/read', [NotificationController::class, 'markRead']);
+    });
+
+    Route::prefix('admin')->middleware(['jwt', 'admin'])->group(function () {
+        Route::get('/overview', [AdminController::class, 'overview']);
+
+        Route::get('/users', [AdminController::class, 'listUsers']);
+        Route::post('/users', [AdminController::class, 'createUser']);
+        Route::put('/users/{id}', [AdminController::class, 'updateUser']);
+        Route::delete('/users/{id}', [AdminController::class, 'deleteUser']);
+
+        Route::get('/access', [AdminController::class, 'listAccess']);
+        Route::post('/access', [AdminController::class, 'createAccess']);
+        Route::put('/access/{id}', [AdminController::class, 'updateAccess']);
+        Route::delete('/access/{id}', [AdminController::class, 'deleteAccess']);
+
+        Route::get('/devices', [AdminController::class, 'listDevices']);
+        Route::post('/devices', [AdminController::class, 'createDevice']);
+        Route::put('/devices/{id}', [AdminController::class, 'updateDevice']);
+        Route::delete('/devices/{id}', [AdminController::class, 'deleteDevice']);
+
+        Route::post('/devices/{deviceId}/pins', [AdminController::class, 'createPin']);
+        Route::put('/pins/{pinId}', [AdminController::class, 'updatePin']);
+        Route::delete('/pins/{pinId}', [AdminController::class, 'deletePin']);
     });
 
     Route::prefix('secret-keys')->middleware('jwt')->group(function () {

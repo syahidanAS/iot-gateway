@@ -45,6 +45,7 @@ class AuthController extends Controller
                     'id' => $user->id,
                     'name' => $user->name,
                     'email' => $user->email,
+                    'is_admin' => (bool) $user->is_admin,
                 ]
             ]);
         } catch (\Exception $e) {
@@ -75,6 +76,7 @@ class AuthController extends Controller
                     'id' => $user->id, // ❌ hash_id dihapus
                     'email' => $user->email,
                     'name' => $user->name,
+                    'is_admin' => (bool) $user->is_admin,
                 ]
             ]);
         } catch (\Exception $e) {

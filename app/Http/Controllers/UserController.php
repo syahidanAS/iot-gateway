@@ -80,6 +80,7 @@ class UserController extends Controller
                 'id' => $user->id,
                 'name' => $user->name,
                 'email' => $user->email,
+                'is_admin' => (bool) $user->is_admin,
                 'email_verified_at' => $user->email_verified_at,
                 'created_at' => $user->created_at,
             ],
