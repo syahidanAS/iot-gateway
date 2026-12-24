@@ -12,10 +12,10 @@ use App\Models\User;
 use App\Models\UserNotification;
 use App\Models\UserWidgetConfig;
 use App\Models\VirtualPin;
+use App\Services\EmqxAuthService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Validator;
 
 class AdminController extends Controller
@@ -108,7 +108,7 @@ class AdminController extends Controller
         ]);
 
         // Auto-link any pending device invitations matching this email
-        $pendingShares = DeviceShare::with(['device:id,device_name', 'owner:id,name'])
+        $pendingShares = DeviceShare::with(['device:id,device_name,display_name', 'owner:id,name'])
             ->where('invited_email', $user->email)
             ->whereNull('invited_user_id')
             ->where('status', 'pending')
@@ -116,7 +116,7 @@ class AdminController extends Controller
 
         foreach ($pendingShares as $pendingShare) {
             $pendingShare->update(['invited_user_id' => $user->id]);
-            $deviceName = $pendingShare->device?->device_name ?? 'Device #' . $pendingShare->device_id;
+            $deviceName = $pendingShare->device?->getEffectiveName() ?? 'Device #' . $pendingShare->device_id;
             $ownerName = $pendingShare->owner?->name ?? 'Owner';
             UserNotification::notify(
                 $user->id,
@@ -306,7 +306,7 @@ class AdminController extends Controller
         $q = trim((string) $request->query('q', ''));
 
         $shares = DeviceShare::with([
-            'device:id,device_name',
+            'device:id,device_name,display_name',
             'owner:id,name,email',
             'invitedUser:id,name,email',
         ])
@@ -318,7 +318,9 @@ class AdminController extends Controller
                 $qb->where(function ($sub) use ($like) {
                     $sub->whereRaw('LOWER(COALESCE(invited_email, \'\')) LIKE ?', [$like])
                         ->orWhereRaw('LOWER(invite_code) LIKE ?', [$like])
-                        ->orWhereHas('device', fn ($d) => $d->whereRaw('LOWER(device_name) LIKE ?', [$like]))
+                        ->orWhereHas('device', fn ($d) => $d
+                            ->whereRaw('LOWER(device_name) LIKE ?', [$like])
+                            ->orWhereRaw('LOWER(COALESCE(display_name, \'\')) LIKE ?', [$like]))
                         ->orWhereHas('invitedUser', fn ($u) => $u->whereRaw('LOWER(name) LIKE ?', [$like])->orWhereRaw('LOWER(email) LIKE ?', [$like]));
                 });
             })
@@ -416,22 +418,23 @@ class AdminController extends Controller
         }
 
         if ($targetUser) {
+            $deviceLabel = $device->getEffectiveName();
             $notifType = $status === 'accepted' ? 'share_invite_accepted' : 'share_invite_received';
             $title = $status === 'accepted' ? 'Akses Perangkat Diberikan' : 'Undangan Kontrol Perangkat';
             $body = $status === 'accepted'
-                ? "Admin memberi Anda akses {$role} ke perangkat {$device->device_name}."
-                : "Admin mengundang Anda mengontrol {$device->device_name} ({$role}).";
+                ? "Admin memberi Anda akses {$role} ke perangkat {$deviceLabel}."
+                : "Admin mengundang Anda mengontrol {$deviceLabel} ({$role}).";
             UserNotification::notify($targetUser->id, $notifType, $title, $body, [
                 'share_id' => $share->id,
                 'device_id' => $device->id,
-                'device_name' => $device->device_name,
+                'device_name' => $deviceLabel,
                 'role' => $role,
             ]);
         }
 
         SecretKey::forgetDeviceInfoCache([$device->user_id, $targetUser?->id]);
 
-        $share->load(['device:id,device_name', 'owner:id,name,email', 'invitedUser:id,name,email']);
+        $share->load(['device:id,device_name,display_name', 'owner:id,name,email', 'invitedUser:id,name,email']);
 
         return response()->json([
             'status' => 'success',
@@ -442,7 +445,7 @@ class AdminController extends Controller
 
     public function updateAccess(Request $request, int $id)
     {
-        $share = DeviceShare::with(['device:id,device_name'])->find($id);
+        $share = DeviceShare::with(['device:id,device_name,display_name'])->find($id);
         if (!$share) {
             return response()->json([
                 'status' => 'error',
@@ -472,7 +475,7 @@ class AdminController extends Controller
         $share->update($data);
         SecretKey::forgetDeviceInfoCache([$share->owner_id, $share->invited_user_id]);
 
-        $share->load(['device:id,device_name', 'owner:id,name,email', 'invitedUser:id,name,email']);
+        $share->load(['device:id,device_name,display_name', 'owner:id,name,email', 'invitedUser:id,name,email']);
 
         return response()->json([
             'status' => 'success',
@@ -483,7 +486,7 @@ class AdminController extends Controller
 
     public function deleteAccess(int $id)
     {
-        $share = DeviceShare::with(['device:id,device_name'])->find($id);
+        $share = DeviceShare::with(['device:id,device_name,display_name'])->find($id);
         if (!$share) {
             return response()->json([
                 'status' => 'error',
@@ -492,7 +495,7 @@ class AdminController extends Controller
         }
 
         $affected = [$share->owner_id, $share->invited_user_id];
-        $deviceName = $share->device?->device_name ?? 'Device #' . $share->device_id;
+        $deviceName = $share->device?->getEffectiveName() ?? 'Device #' . $share->device_id;
         $wasAccepted = $share->status === 'accepted';
         $memberId = $share->invited_user_id;
 
@@ -538,6 +541,7 @@ class AdminController extends Controller
                 $like = '%' . strtolower($q) . '%';
                 $query->where(function ($sub) use ($like) {
                     $sub->whereRaw('LOWER(device_name) LIKE ?', [$like])
+                        ->orWhereRaw('LOWER(COALESCE(display_name, \'\')) LIKE ?', [$like])
                         ->orWhereHas('owner', fn ($u) => $u->whereRaw('LOWER(name) LIKE ?', [$like])->orWhereRaw('LOWER(email) LIKE ?', [$like]));
                 });
             })
@@ -553,19 +557,29 @@ class AdminController extends Controller
 
     public function createDevice(Request $request)
     {
-        $validator = Validator::make($request->all(), [
+        $input = $request->all();
+        if (array_key_exists('display_name', $input) && is_string($input['display_name'])) {
+            $trimmed = trim($input['display_name']);
+            $input['display_name'] = $trimmed === '' ? null : $trimmed;
+        }
+        if (isset($input['device_name']) && is_string($input['device_name'])) {
+            $input['device_name'] = trim($input['device_name']);
+        }
+
+        $validator = Validator::make($input, [
             'owner_id' => 'required|integer|exists:users,id',
             'device_name' => [
                 'required',
                 'string',
-                'max:20',
+                'max:32',
                 'unique:secret_keys,device_name',
-                'regex:/^\S+$/',
+                'regex:/^[A-Za-z0-9._-]+$/',
             ],
+            'display_name' => 'nullable|string|max:80',
             'key' => 'nullable|string|min:8|max:128',
             'sync_emqx' => 'sometimes|boolean',
         ], [
-            'device_name.regex' => 'Device name must not contain spaces.',
+            'device_name.regex' => 'MQTT Hardware ID may only contain letters, numbers, dots, underscores, or hyphens (no spaces).',
         ]);
 
         if ($validator->fails()) {
@@ -582,32 +596,16 @@ class AdminController extends Controller
 
         $emqxSynced = false;
         $emqxWarning = null;
-        if ($syncEmqx && !empty(config('iot.emqx.url'))) {
-            try {
-                $emqxResponse = Http::timeout(5)
-                    ->withHeaders([
-                        'Authorization' => 'Basic ' . config('iot.emqx.api_key_base64'),
-                        'Content-Type' => 'application/json',
-                    ])
-                    ->post(
-                        rtrim((string) config('iot.emqx.url'), '/') . '/api/v5/authentication/password_based:built_in_database/users',
-                        [
-                            'user_id' => $data['device_name'],
-                            'password' => $secretKey,
-                        ]
-                    );
-                $emqxSynced = $emqxResponse->successful();
-                if (!$emqxSynced) {
-                    $emqxWarning = 'EMQX sync returned HTTP ' . $emqxResponse->status();
-                }
-            } catch (\Throwable $e) {
-                $emqxWarning = 'Device created, but EMQX broker was unreachable.';
-            }
+        if ($syncEmqx) {
+            $emqxResult = app(EmqxAuthService::class)->createUser($data['device_name'], $secretKey);
+            $emqxSynced = $emqxResult['synced'];
+            $emqxWarning = $emqxResult['warning'];
         }
 
         $device = SecretKey::create([
             'user_id' => (int) $data['owner_id'],
             'device_name' => $data['device_name'],
+            'display_name' => $data['display_name'] ?? null,
             'key' => $secretKey,
         ]);
         SecretKey::forgetDeviceInfoCache([$device->user_id]);
@@ -632,19 +630,30 @@ class AdminController extends Controller
             ], 404);
         }
 
-        $validator = Validator::make($request->all(), [
+        $input = $request->all();
+        if (array_key_exists('display_name', $input) && is_string($input['display_name'])) {
+            $trimmed = trim($input['display_name']);
+            $input['display_name'] = $trimmed === '' ? null : $trimmed;
+        }
+        if (isset($input['device_name']) && is_string($input['device_name'])) {
+            $input['device_name'] = trim($input['device_name']);
+        }
+
+        $validator = Validator::make($input, [
+            'display_name' => 'nullable|string|max:80',
             'device_name' => [
                 'sometimes',
                 'string',
-                'max:20',
+                'max:32',
                 'unique:secret_keys,device_name,' . $device->id,
-                'regex:/^\S+$/',
+                'regex:/^[A-Za-z0-9._-]+$/',
             ],
             'owner_id' => 'sometimes|integer|exists:users,id',
             'key' => 'sometimes|string|min:8|max:128',
             'regenerate_key' => 'sometimes|boolean',
+            'sync_emqx' => 'sometimes|boolean',
         ], [
-            'device_name.regex' => 'Device name must not contain spaces.',
+            'device_name.regex' => 'MQTT Hardware ID may only contain letters, numbers, dots, underscores, or hyphens (no spaces).',
         ]);
 
         if ($validator->fails()) {
@@ -657,6 +666,9 @@ class AdminController extends Controller
 
         $data = $validator->validated();
         $oldOwnerId = (int) $device->user_id;
+        $oldDeviceName = (string) $device->device_name;
+        $oldKey = (string) $device->key;
+        $syncEmqx = array_key_exists('sync_emqx', $data) ? (bool) $data['sync_emqx'] : true;
 
         if (array_key_exists('owner_id', $data)) {
             $data['user_id'] = (int) $data['owner_id'];
@@ -665,9 +677,23 @@ class AdminController extends Controller
         if (!empty($data['regenerate_key'])) {
             $data['key'] = bin2hex(random_bytes(16));
         }
-        unset($data['regenerate_key']);
+        unset($data['regenerate_key'], $data['sync_emqx']);
 
         $device->update($data);
+
+        $emqxSynced = false;
+        $emqxWarning = null;
+        $credentialsChanged = $device->device_name !== $oldDeviceName || $device->key !== $oldKey;
+        if ($syncEmqx && $credentialsChanged) {
+            $emqx = app(EmqxAuthService::class);
+            if ($device->device_name !== $oldDeviceName) {
+                $emqxResult = $emqx->renameUser($oldDeviceName, $device->device_name, $device->key);
+            } else {
+                $emqxResult = $emqx->updatePassword($device->device_name, $device->key);
+            }
+            $emqxSynced = $emqxResult['synced'];
+            $emqxWarning = $emqxResult['warning'];
+        }
 
         $newOwnerId = (int) $device->user_id;
         if ($newOwnerId !== $oldOwnerId) {
@@ -688,12 +714,13 @@ class AdminController extends Controller
 
         return response()->json([
             'status' => 'success',
-            'message' => 'Device updated successfully.',
+            'message' => $emqxWarning ?? 'Device updated successfully.',
+            'emqx_synced' => $emqxSynced,
             'data' => $this->formatDevice($device),
         ]);
     }
 
-    public function deleteDevice(int $id)
+    public function deleteDevice(Request $request, int $id)
     {
         $device = SecretKey::find($id);
         if (!$device) {
@@ -708,6 +735,8 @@ class AdminController extends Controller
             ->pluck('invited_user_id')
             ->all();
         $affected = array_merge([$device->user_id], $sharedUserIds);
+        $deviceName = (string) $device->device_name;
+        $syncEmqx = $request->has('sync_emqx') ? $request->boolean('sync_emqx') : true;
 
         DB::transaction(function () use ($device) {
             $pinIds = VirtualPin::where('device_id', $device->id)->pluck('id')->all();
@@ -727,11 +756,17 @@ class AdminController extends Controller
             $device->delete();
         });
 
+        $emqxWarning = null;
+        if ($syncEmqx) {
+            $emqxResult = app(EmqxAuthService::class)->deleteUser($deviceName);
+            $emqxWarning = $emqxResult['warning'];
+        }
+
         SecretKey::forgetDeviceInfoCache($affected);
 
         return response()->json([
             'status' => 'success',
-            'message' => 'Device deleted successfully.',
+            'message' => $emqxWarning ?? 'Device deleted successfully.',
         ]);
     }
 
@@ -898,6 +933,7 @@ class AdminController extends Controller
             'id' => $s->id,
             'device_id' => $s->device_id,
             'device_name' => $s->device?->device_name ?? 'Device #' . $s->device_id,
+            'device_display_name' => $s->device?->getEffectiveName() ?? 'Device #' . $s->device_id,
             'owner_id' => $s->owner_id,
             'owner_name' => $s->owner?->name,
             'owner_email' => $s->owner?->email,
@@ -921,6 +957,8 @@ class AdminController extends Controller
             'owner_name' => $d->owner?->name,
             'owner_email' => $d->owner?->email,
             'device_name' => $d->device_name,
+            'display_name' => $d->display_name,
+            'label' => $d->getEffectiveName(),
             'key' => $d->key,
             'accepted_shares_count' => (int) ($d->accepted_shares_count ?? 0),
             'pending_shares_count' => (int) ($d->pending_shares_count ?? 0),

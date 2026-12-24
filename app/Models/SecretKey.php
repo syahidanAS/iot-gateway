@@ -10,7 +10,13 @@ use Illuminate\Support\Facades\DB;
 class SecretKey extends Model
 {
     protected $table = 'secret_keys';
-    protected $fillable = ['user_id', 'key', 'device_name'];
+    protected $fillable = ['user_id', 'key', 'device_name', 'display_name'];
+
+    public function getEffectiveName(): string
+    {
+        $label = is_string($this->display_name) ? trim($this->display_name) : '';
+        return $label !== '' ? $label : (string) $this->device_name;
+    }
 
     public function owner()
     {

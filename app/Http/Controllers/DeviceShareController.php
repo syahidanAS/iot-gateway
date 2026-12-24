@@ -30,7 +30,7 @@ class DeviceShareController extends Controller
             ->whereIn('status', ['pending', 'accepted'])
             ->latest()
             ->get()
-            ->map(fn (DeviceShare $share) => $this->formatShare($share, $device->device_name));
+            ->map(fn (DeviceShare $share) => $this->formatShare($share, $device->device_name, $device->getEffectiveName()));
 
         return response()->json([
             'status' => 'success',
@@ -110,15 +110,16 @@ class DeviceShareController extends Controller
                 $existing->load(['invitedUser:id,name,email', 'owner:id,name,email']);
 
                 if ($invitedUser !== null) {
+                    $deviceLabel = $device->getEffectiveName();
                     UserNotification::notify(
                         $invitedUser->id,
                         'share_invite_received',
                         'Undangan Kontrol Perangkat',
-                        "{$owner->name} mengundang Anda mengontrol {$device->device_name} ({$role}).",
+                        "{$owner->name} mengundang Anda mengontrol {$deviceLabel} ({$role}).",
                         [
                             'share_id' => $existing->id,
                             'device_id' => $device->id,
-                            'device_name' => $device->device_name,
+                            'device_name' => $deviceLabel,
                             'role' => $role,
                         ]
                     );
@@ -127,7 +128,7 @@ class DeviceShareController extends Controller
                 return response()->json([
                     'status' => 'success',
                     'message' => 'Invitation refreshed.',
-                    'data' => $this->formatShare($existing, $device->device_name),
+                    'data' => $this->formatShare($existing, $device->device_name, $device->getEffectiveName()),
                 ], 201);
             }
         }
@@ -145,15 +146,16 @@ class DeviceShareController extends Controller
         $share->load(['invitedUser:id,name,email', 'owner:id,name,email']);
 
         if ($invitedUser !== null) {
+            $deviceLabel = $device->getEffectiveName();
             UserNotification::notify(
                 $invitedUser->id,
                 'share_invite_received',
                 'Undangan Kontrol Perangkat',
-                "{$owner->name} mengundang Anda mengontrol {$device->device_name} ({$role}).",
+                "{$owner->name} mengundang Anda mengontrol {$deviceLabel} ({$role}).",
                 [
                     'share_id' => $share->id,
                     'device_id' => $device->id,
-                    'device_name' => $device->device_name,
+                    'device_name' => $deviceLabel,
                     'role' => $role,
                 ]
             );
@@ -164,7 +166,7 @@ class DeviceShareController extends Controller
             'message' => $email !== null
                 ? 'Invitation sent.'
                 : 'Invite code generated.',
-            'data' => $this->formatShare($share, $device->device_name),
+            'data' => $this->formatShare($share, $device->device_name, $device->getEffectiveName()),
         ], 201);
     }
 
@@ -174,7 +176,7 @@ class DeviceShareController extends Controller
         $user = User::findOrFail($userId);
         $email = strtolower($user->email);
 
-        $shares = DeviceShare::with(['device:id,device_name', 'owner:id,name,email'])
+        $shares = DeviceShare::with(['device:id,device_name,display_name', 'owner:id,name,email'])
             ->where(function ($q) use ($userId, $email) {
                 $q->where('invited_user_id', $userId)
                     ->orWhere('invited_email', $email);
@@ -184,7 +186,8 @@ class DeviceShareController extends Controller
             ->get()
             ->map(fn (DeviceShare $share) => $this->formatShare(
                 $share,
-                $share->device?->device_name ?? 'Device #' . $share->device_id
+                $share->device?->device_name ?? 'Device #' . $share->device_id,
+                $share->device?->getEffectiveName() ?? 'Device #' . $share->device_id
             ));
 
         return response()->json([
@@ -199,7 +202,7 @@ class DeviceShareController extends Controller
         $user = User::findOrFail($userId);
         $email = strtolower($user->email);
 
-        $share = DeviceShare::with(['device:id,device_name', 'owner:id,name,email'])
+        $share = DeviceShare::with(['device:id,device_name,display_name', 'owner:id,name,email'])
             ->where('id', $shareId)
             ->where(function ($q) use ($userId, $email) {
                 $q->where('invited_user_id', $userId)
@@ -238,15 +241,16 @@ class DeviceShareController extends Controller
         SecretKey::forgetDeviceInfoCache([$userId, $share->owner_id]);
 
         $deviceName = $share->device?->device_name ?? 'Device #' . $share->device_id;
+        $deviceLabel = $share->device?->getEffectiveName() ?? $deviceName;
         UserNotification::notify(
             (int) $share->owner_id,
             'share_invite_accepted',
             'Undangan Diterima',
-            "{$user->name} menerima undangan untuk perangkat {$deviceName}.",
+            "{$user->name} menerima undangan untuk perangkat {$deviceLabel}.",
             [
                 'share_id' => $share->id,
                 'device_id' => $share->device_id,
-                'device_name' => $deviceName,
+                'device_name' => $deviceLabel,
                 'member_name' => $user->name,
             ]
         );
@@ -255,8 +259,9 @@ class DeviceShareController extends Controller
             'status' => 'success',
             'message' => 'Invitation accepted.',
             'data' => $this->formatShare(
-                $share->fresh(['device:id,device_name', 'owner:id,name,email', 'invitedUser:id,name,email']),
-                $deviceName
+                $share->fresh(['device:id,device_name,display_name', 'owner:id,name,email', 'invitedUser:id,name,email']),
+                $deviceName,
+                $deviceLabel
             ),
         ]);
     }
@@ -288,19 +293,19 @@ class DeviceShareController extends Controller
             ], 409);
         }
 
-        $share->load('device:id,device_name');
+        $share->load('device:id,device_name,display_name');
         $share->update(['status' => 'declined']);
 
-        $deviceName = $share->device?->device_name ?? 'Device #' . $share->device_id;
+        $deviceLabel = $share->device?->getEffectiveName() ?? 'Device #' . $share->device_id;
         UserNotification::notify(
             (int) $share->owner_id,
             'share_invite_declined',
             'Undangan Ditolak',
-            "{$user->name} menolak undangan untuk perangkat {$deviceName}.",
+            "{$user->name} menolak undangan untuk perangkat {$deviceLabel}.",
             [
                 'share_id' => $share->id,
                 'device_id' => $share->device_id,
-                'device_name' => $deviceName,
+                'device_name' => $deviceLabel,
                 'member_name' => $user->name,
             ]
         );
@@ -330,7 +335,7 @@ class DeviceShareController extends Controller
         $email = strtolower($user->email);
         $code = strtoupper(trim($request->invite_code));
 
-        $share = DeviceShare::with(['device:id,device_name', 'owner:id,name,email'])
+        $share = DeviceShare::with(['device:id,device_name,display_name', 'owner:id,name,email'])
             ->where('invite_code', $code)
             ->first();
 
@@ -384,15 +389,16 @@ class DeviceShareController extends Controller
         SecretKey::forgetDeviceInfoCache([$userId, $share->owner_id]);
 
         $deviceName = $share->device?->device_name ?? 'Device #' . $share->device_id;
+        $deviceLabel = $share->device?->getEffectiveName() ?? $deviceName;
         UserNotification::notify(
             (int) $share->owner_id,
             'share_invite_accepted',
             'Pengguna Bergabung',
-            "{$user->name} bergabung ke perangkat {$deviceName} via kode undangan.",
+            "{$user->name} bergabung ke perangkat {$deviceLabel} via kode undangan.",
             [
                 'share_id' => $share->id,
                 'device_id' => $share->device_id,
-                'device_name' => $deviceName,
+                'device_name' => $deviceLabel,
                 'member_name' => $user->name,
             ]
         );
@@ -401,8 +407,9 @@ class DeviceShareController extends Controller
             'status' => 'success',
             'message' => 'Successfully joined device.',
             'data' => $this->formatShare(
-                $share->fresh(['device:id,device_name', 'owner:id,name,email', 'invitedUser:id,name,email']),
-                $deviceName
+                $share->fresh(['device:id,device_name,display_name', 'owner:id,name,email', 'invitedUser:id,name,email']),
+                $deviceName,
+                $deviceLabel
             ),
         ]);
     }
@@ -410,7 +417,7 @@ class DeviceShareController extends Controller
     public function revoke(Request $request, int $shareId)
     {
         $userId = (int) $request->user_id;
-        $share = DeviceShare::with('device:id,device_name')->find($shareId);
+        $share = DeviceShare::with('device:id,device_name,display_name')->find($shareId);
 
         if (!$share) {
             return response()->json([
@@ -435,7 +442,7 @@ class DeviceShareController extends Controller
         }
 
         $wasAccepted = $share->status === 'accepted';
-        $deviceName = $share->device?->device_name ?? 'Device #' . $share->device_id;
+        $deviceName = $share->device?->getEffectiveName() ?? 'Device #' . $share->device_id;
 
         if ($share->invited_email === null && $share->status === 'pending') {
             $share->delete();
@@ -465,12 +472,13 @@ class DeviceShareController extends Controller
         ]);
     }
 
-    private function formatShare(DeviceShare $share, string $deviceName): array
+    private function formatShare(DeviceShare $share, string $deviceName, ?string $deviceDisplayName = null): array
     {
         return [
             'id' => $share->id,
             'device_id' => $share->device_id,
             'device_name' => $deviceName,
+            'device_display_name' => $deviceDisplayName ?? $share->device?->getEffectiveName() ?? $deviceName,
             'owner_id' => $share->owner_id,
             'owner_name' => $share->owner?->name,
             'owner_email' => $share->owner?->email,

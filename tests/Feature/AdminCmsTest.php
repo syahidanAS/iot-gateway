@@ -82,11 +82,62 @@ class AdminCmsTest extends TestCase
             ->postJson('/api/v1/admin/devices', [
                 'owner_id' => $admin->id,
                 'device_name' => 'PanelAdmin1',
+                'display_name' => 'Rumah Bekasi',
                 'sync_emqx' => false,
             ])
             ->assertCreated()
-            ->assertJsonPath('data.device_name', 'PanelAdmin1');
+            ->assertJsonPath('data.device_name', 'PanelAdmin1')
+            ->assertJsonPath('data.display_name', 'Rumah Bekasi')
+            ->assertJsonPath('data.label', 'Rumah Bekasi');
         $deviceId = $createDevRes->json('data.id');
+
+        // Reject spaces in MQTT Hardware ID (device_name)
+        $this->withHeaders($headers)
+            ->putJson("/api/v1/admin/devices/{$deviceId}", [
+                'device_name' => 'Panel Admin Spasi',
+                'sync_emqx' => false,
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['device_name']);
+
+        // Updating ONLY display_name with spaces succeeds and preserves device_name
+        $this->withHeaders($headers)
+            ->putJson("/api/v1/admin/devices/{$deviceId}", [
+                'display_name' => 'Rumah Bekasi Lantai 2',
+                'sync_emqx' => false,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.device_name', 'PanelAdmin1')
+            ->assertJsonPath('data.display_name', 'Rumah Bekasi Lantai 2')
+            ->assertJsonPath('data.label', 'Rumah Bekasi Lantai 2');
+
+        // Verify display_name propagates to admin, secret-keys, and device-infos endpoints
+        $this->withHeaders($headers)
+            ->getJson('/api/v1/admin/devices')
+            ->assertOk()
+            ->assertJsonPath('data.0.display_name', 'Rumah Bekasi Lantai 2');
+
+        $this->withHeaders($headers)
+            ->getJson('/api/v1/secret-keys')
+            ->assertOk()
+            ->assertJsonPath('data.0.device_name', 'PanelAdmin1')
+            ->assertJsonPath('data.0.display_name', 'Rumah Bekasi Lantai 2');
+
+        $this->withHeaders($headers)
+            ->getJson('/api/v1/automation/device-infos')
+            ->assertOk()
+            ->assertJsonPath('data.0.device_name', 'PanelAdmin1')
+            ->assertJsonPath('data.0.display_name', 'Rumah Bekasi Lantai 2');
+
+        // Clearing display_name stores null and falls back label to device_name
+        $this->withHeaders($headers)
+            ->putJson("/api/v1/admin/devices/{$deviceId}", [
+                'display_name' => '',
+                'sync_emqx' => false,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.display_name', null)
+            ->assertJsonPath('data.label', 'PanelAdmin1');
 
         // 4. Virtual Pins & Data Streams CRUD
         $pinRes = $this->withHeaders($headers)
@@ -147,7 +198,7 @@ class AdminCmsTest extends TestCase
             ->assertOk();
 
         $this->withHeaders($headers)
-            ->deleteJson("/api/v1/admin/devices/{$deviceId}")
+            ->deleteJson("/api/v1/admin/devices/{$deviceId}", ['sync_emqx' => false])
             ->assertOk();
         $this->assertDatabaseMissing('secret_keys', ['id' => $deviceId]);
 

@@ -180,6 +180,7 @@ class AutomationController extends Controller
                                 'id' => $device->id,
                                 'user_id' => $device->user_id,
                                 'device_name' => $device->device_name,
+                                'display_name' => $device->display_name,
                                 'key' => $device->key,
                                 'is_owner' => $isOwner,
                                 'access_role' => $isOwner ? 'owner' : ($share?->role ?? 'viewer'),

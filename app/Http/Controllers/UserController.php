@@ -46,7 +46,7 @@ class UserController extends Controller
 
         // Auto-link any pending device invitations addressed to this email
         // and create inbox notifications so the new user sees them immediately.
-        $pendingShares = DeviceShare::with(['device:id,device_name', 'owner:id,name'])
+        $pendingShares = DeviceShare::with(['device:id,device_name,display_name', 'owner:id,name'])
             ->where('invited_email', $user->email)
             ->whereNull('invited_user_id')
             ->where('status', 'pending')
@@ -54,7 +54,7 @@ class UserController extends Controller
 
         foreach ($pendingShares as $pendingShare) {
             $pendingShare->update(['invited_user_id' => $user->id]);
-            $deviceName = $pendingShare->device?->device_name ?? 'Device #' . $pendingShare->device_id;
+            $deviceName = $pendingShare->device?->getEffectiveName() ?? 'Device #' . $pendingShare->device_id;
             $ownerName = $pendingShare->owner?->name ?? 'Pemilik perangkat';
             UserNotification::notify(
                 $user->id,

@@ -271,6 +271,7 @@ class DataStreamController extends Controller
                 'data' => [
                     'device_id' => $device->id,
                     'device_name' => $device->device_name,
+                    'display_name' => $device->display_name,
                     'key' => $device->key,
                     'virtual_pin' => $result
                 ]

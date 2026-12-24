@@ -32,6 +32,7 @@ class SecretKey extends Controller
                 return [
                     'id' => $item->id,
                     'device_name' => $item->device_name,
+                    'display_name' => $item->display_name,
                     'key' => $item->key,
                     'is_owner' => $isOwner,
                     'access_role' => $isOwner ? 'owner' : ($share?->role ?? 'viewer'),
@@ -56,20 +57,30 @@ class SecretKey extends Controller
     public function generate(Request $request)
     {
         try {
-            $validator = Validator::make($request->all(), [
+            $input = $request->all();
+            if (array_key_exists('display_name', $input) && is_string($input['display_name'])) {
+                $trimmed = trim($input['display_name']);
+                $input['display_name'] = $trimmed === '' ? null : $trimmed;
+            }
+            if (isset($input['device_name']) && is_string($input['device_name'])) {
+                $input['device_name'] = trim($input['device_name']);
+            }
+
+            $validator = Validator::make($input, [
                 'device_name' => [
                     'required',
                     'string',
-                    'max:20',
+                    'max:32',
                     'unique:secret_keys,device_name',
-                    'regex:/^\S+$/'
+                    'regex:/^[A-Za-z0-9._-]+$/'
                 ],
+                'display_name' => 'nullable|string|max:80',
             ], [
                 'device_name.required' => 'Device name is required',
                 'device_name.string' => 'Device name must be a string',
-                'device_name.max' => 'Device name must not exceed 20 characters',
+                'device_name.max' => 'Device name must not exceed 32 characters',
                 'device_name.unique' => 'Device name already been taken',
-                'device_name.regex' => 'Device name must not contain spaces'
+                'device_name.regex' => 'MQTT Hardware ID may only contain letters, numbers, dots, underscores, or hyphens (no spaces).'
             ]);
 
             if ($validator->fails()) {
@@ -99,17 +110,20 @@ class SecretKey extends Controller
                 ], 500);
             }
 
+            $data = $validator->validated();
             ModelsSecretKey::create([
                 'user_id' => $user->id,
                 'key' => $secretKey,
-                'device_name' => $request->device_name
+                'device_name' => $data['device_name'],
+                'display_name' => $data['display_name'] ?? null,
             ]);
 
             ModelsSecretKey::forgetDeviceInfoCache([$user->id]);
 
             return response()->json([
                 'status' => 'success',
-                'device_name' => $request->device_name,
+                'device_name' => $data['device_name'],
+                'display_name' => $data['display_name'] ?? null,
                 'key' => $secretKey,
                 'message' => 'Device & MQTT user created successfully'
             ], 201);
